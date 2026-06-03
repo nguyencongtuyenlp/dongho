@@ -1,0 +1,330 @@
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AURELIUS — Đồng hồ 3D thời gian thực</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Cinzel:wght@500;700&family=JetBrains+Mono:wght@500&display=swap');
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: #05060a; }
+  #stage { position: fixed; inset: 0; }
+  canvas { display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+
+  #ui {
+    position: fixed; inset: 0; pointer-events: none;
+    color: #e9e3d2; font-family: 'Cormorant Garamond', serif;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+
+  .brand {
+    align-self: center; margin-top: 30px; text-align: center;
+  }
+  .brand h1 {
+    font-family: 'Cinzel', serif; font-weight: 700; letter-spacing: 10px;
+    font-size: clamp(20px, 3.4vw, 34px);
+    background: linear-gradient(180deg, #f6edd0, #b8924a);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    text-shadow: 0 1px 30px rgba(200, 160, 80, .25);
+  }
+  .brand p { letter-spacing: 6px; font-size: 12px; opacity: .55; margin-top: 4px; text-transform: uppercase; }
+
+  .readout {
+    align-self: center; margin-bottom: 34px; text-align: center;
+  }
+  #digital {
+    font-family: 'JetBrains Mono', monospace; font-size: clamp(26px, 5vw, 44px);
+    letter-spacing: 4px; color: #f3ecd6;
+    text-shadow: 0 0 24px rgba(212, 175, 100, .35);
+  }
+  #digital .sec { color: #d4af64; }
+  #date { letter-spacing: 5px; font-size: 14px; opacity: .6; margin-top: 6px; text-transform: uppercase; }
+
+  .hint { position: fixed; bottom: 14px; right: 16px; font-size: 12px;
+          letter-spacing: 2px; opacity: .35; font-family: 'Cormorant Garamond', serif; }
+</style>
+
+<div id="stage"></div>
+<div id="ui">
+  <div class="brand">
+    <h1>AURELIUS</h1>
+    <p>Automatic · Genève</p>
+  </div>
+  <div class="readout">
+    <div id="digital">--:--:--</div>
+    <div id="date">—</div>
+  </div>
+</div>
+<div class="hint">KÉO ĐỂ XOAY</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  const GOLD = 0xd4af5e, GOLD_HI = 0xfbe9b8, IVORY = 0xf2ecda, DARK = 0x0a0b12;
+
+  // ---------- Renderer / Scene / Camera ----------
+  const stage = document.getElementById("stage");
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  stage.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 100);
+  camera.position.set(0, 0.5, 11);
+
+  // ---------- Background: gradient dome + particles ----------
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(50, 32, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: { a: { value: new THREE.Color(0x15161f) }, b: { value: new THREE.Color(0x05060a) } },
+      vertexShader: "varying vec3 p; void main(){ p=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
+      fragmentShader: "varying vec3 p; uniform vec3 a; uniform vec3 b; void main(){ float h=normalize(p).y*0.5+0.5; gl_FragColor=vec4(mix(b,a,pow(h,0.7)),1.0);}"
+    })
+  );
+  scene.add(dome);
+
+  // floating dust particles
+  const dustGeo = new THREE.BufferGeometry();
+  const dpos = [];
+  for (let i = 0; i < 500; i++) dpos.push((Math.random()-0.5)*30, (Math.random()-0.5)*20, (Math.random()-0.5)*16 - 3);
+  dustGeo.setAttribute("position", new THREE.Float32BufferAttribute(dpos, 3));
+  const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+    color: 0xd9c79a, size: 0.045, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  scene.add(dust);
+
+  // ---------- Lighting ----------
+  scene.add(new THREE.AmbientLight(0x3a3f55, 0.6));
+  const key = new THREE.DirectionalLight(0xfff2d6, 2.1);
+  key.position.set(6, 9, 8); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.near = 1; key.shadow.camera.far = 40;
+  key.shadow.camera.left = -8; key.shadow.camera.right = 8;
+  key.shadow.camera.top = 8; key.shadow.camera.bottom = -8;
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0x88a6ff, 1.3);
+  rim.position.set(-7, 2, -6); scene.add(rim);
+  const fill = new THREE.PointLight(0xffcaa0, 0.8, 30); fill.position.set(0, -3, 6); scene.add(fill);
+
+  // ---------- Environment map (for metal reflections) ----------
+  // Build a small bright scene and capture it with a CubeCamera once.
+  const cubeRT = new THREE.WebGLCubeRenderTarget(256, { format: THREE.RGBAFormat, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  const cubeCam = new THREE.CubeCamera(0.1, 100, cubeRT);
+  scene.add(cubeCam);
+
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x14151d);
+  // bright bars / blobs to reflect as highlights
+  const blobMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  [[ -6, 5, -4, 0xfff0d0 ], [ 6, 3, -2, 0x9fb4ff ], [ 0, 8, 4, 0xffe8c0 ], [ -3, -6, 3, 0x6a78b0 ]].forEach(([x,y,z,c]) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(3, 12, 12), new THREE.MeshBasicMaterial({ color: c }));
+    m.position.set(x, y, z); envScene.add(m);
+  });
+  cubeCam.update(renderer, envScene);
+  const envMap = cubeRT.texture;
+  scene.environment = envMap;
+
+  // ---------- Clock group ----------
+  const clock = new THREE.Group();
+  scene.add(clock);
+
+  const metalGold = new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1.0, roughness: 0.22, envMap, envMapIntensity: 1.3 });
+  const metalGoldBright = new THREE.MeshStandardMaterial({ color: GOLD_HI, metalness: 1.0, roughness: 0.15, envMap, envMapIntensity: 1.5, emissive: 0x3a2a08, emissiveIntensity: 0.4 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xc9ccd6, metalness: 1.0, roughness: 0.28, envMap, envMapIntensity: 1.1 });
+
+  // case (outer ring)
+  const caseGeo = new THREE.TorusGeometry(4.05, 0.42, 24, 96);
+  const caseMesh = new THREE.Mesh(caseGeo, metalGold);
+  caseMesh.castShadow = true; clock.add(caseMesh);
+
+  // inner bezel
+  const bezel = new THREE.Mesh(new THREE.TorusGeometry(3.75, 0.12, 16, 96), steel);
+  clock.add(bezel);
+
+  // dial face (slightly recessed)
+  const dial = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.8, 3.8, 0.3, 96),
+    new THREE.MeshStandardMaterial({ color: 0x0d1322, metalness: 0.55, roughness: 0.35, envMap, envMapIntensity: 0.5 })
+  );
+  dial.rotation.x = Math.PI / 2;
+  dial.position.z = -0.18; dial.receiveShadow = true;
+  clock.add(dial);
+
+  // sunburst guilloché rings on dial
+  for (let r = 0.5; r < 3.6; r += 0.45) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(r, 0.006, 8, 120),
+      new THREE.MeshStandardMaterial({ color: 0x2a3550, metalness: 0.7, roughness: 0.4, envMap })
+    );
+    ring.position.z = -0.02; clock.add(ring);
+  }
+
+  // ---------- Hour markers ----------
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * Math.PI * 2;
+    const isQuarter = i % 3 === 0;
+    const w = isQuarter ? 0.20 : 0.10;
+    const h = isQuarter ? 0.62 : 0.42;
+    const baton = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, 0.14),
+      metalGoldBright
+    );
+    const radius = 3.15;
+    baton.position.set(Math.sin(ang) * radius, Math.cos(ang) * radius, 0.05);
+    baton.rotation.z = -ang;
+    baton.castShadow = true;
+    clock.add(baton);
+
+    // glowing dot under each marker
+    const dot = new THREE.Mesh(
+      new THREE.CircleGeometry(0.05, 16),
+      new THREE.MeshBasicMaterial({ color: GOLD_HI })
+    );
+    dot.position.set(Math.sin(ang) * 3.5, Math.cos(ang) * 3.5, 0.02);
+    clock.add(dot);
+  }
+  // minute ticks
+  for (let i = 0; i < 60; i++) {
+    if (i % 5 === 0) continue;
+    const ang = (i / 60) * Math.PI * 2;
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.04), steel);
+    tick.position.set(Math.sin(ang) * 3.45, Math.cos(ang) * 3.45, 0.04);
+    tick.rotation.z = -ang;
+    clock.add(tick);
+  }
+
+  // ---------- Hands ----------
+  function makeHand(length, width, depth, mat, back) {
+    const shape = new THREE.Shape();
+    const w = width / 2;
+    shape.moveTo(-w, -back);
+    shape.lineTo(w, -back);
+    shape.lineTo(w * 0.6, length * 0.85);
+    shape.lineTo(0, length);            // pointed tip
+    shape.lineTo(-w * 0.6, length * 0.85);
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 2 });
+    geo.center();
+    // recenter so rotation pivot is near the base
+    geo.translate(0, length / 2 - back, 0);
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = true;
+    return m;
+  }
+
+  const hourHand = makeHand(2.0, 0.20, 0.10, metalGoldBright, 0.45);
+  const minuteHand = makeHand(2.95, 0.14, 0.09, metalGoldBright, 0.5);
+  const secondHand = makeHand(3.25, 0.05, 0.05,
+    new THREE.MeshStandardMaterial({ color: 0xff5a3c, metalness: 0.6, roughness: 0.35, emissive: 0x551400, emissiveIntensity: 0.6, envMap }), 0.7);
+
+  const hourPivot = new THREE.Group(); hourPivot.position.z = 0.22; hourPivot.add(hourHand);
+  const minPivot = new THREE.Group(); minPivot.position.z = 0.34; minPivot.add(minuteHand);
+  const secPivot = new THREE.Group(); secPivot.position.z = 0.46; secPivot.add(secondHand);
+  clock.add(hourPivot, minPivot, secPivot);
+
+  // counterweight on second hand
+  const cw = new THREE.Mesh(new THREE.CircleGeometry(0.12, 24), new THREE.MeshStandardMaterial({ color: 0xff5a3c, emissive: 0x551400, emissiveIntensity: 0.6 }));
+  cw.position.set(0, -0.55, 0.001); secPivot.add(cw);
+
+  // center cap
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 24, 24), metalGold);
+  cap.position.z = 0.5; cap.castShadow = true; clock.add(cap);
+  const capJewel = new THREE.Mesh(new THREE.SphereGeometry(0.08, 16, 16), new THREE.MeshBasicMaterial({ color: GOLD_HI }));
+  capJewel.position.z = 0.62; clock.add(capJewel);
+
+  // glass dome (subtle)
+  const glass = new THREE.Mesh(
+    new THREE.SphereGeometry(4.0, 48, 48, 0, Math.PI * 2, 0, Math.PI * 0.42),
+    new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.05, transmission: 0.9, transparent: true, opacity: 0.18, envMap, envMapIntensity: 1.0, clearcoat: 1, clearcoatRoughness: 0.1 })
+  );
+  glass.rotation.x = Math.PI / 2; glass.position.z = 0.1;
+  clock.add(glass);
+
+  // soft glow halo behind clock
+  const halo = new THREE.Mesh(
+    new THREE.CircleGeometry(5.6, 64),
+    new THREE.MeshBasicMaterial({ color: 0x2a2f4a, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  halo.position.z = -1.2; scene.add(halo);
+
+  clock.rotation.x = -0.12; // slight forward tilt
+
+  // ---------- Interaction: drag to rotate ----------
+  let dragging = false, px = 0, py = 0;
+  let rotY = 0, rotX = 0, targetY = 0, targetX = 0;
+  const cv = renderer.domElement;
+  cv.addEventListener("pointerdown", e => { dragging = true; px = e.clientX; py = e.clientY; });
+  addEventListener("pointerup", () => dragging = false);
+  addEventListener("pointermove", e => {
+    if (!dragging) return;
+    targetY += (e.clientX - px) * 0.006;
+    targetX += (e.clientY - py) * 0.006;
+    targetX = Math.max(-0.7, Math.min(0.7, targetX));
+    px = e.clientX; py = e.clientY;
+  });
+
+  // ---------- Time update ----------
+  const digital = document.getElementById("digital");
+  const dateEl = document.getElementById("date");
+  const DAYS = ["Chủ Nhật","Thứ Hai","Thứ Ba","Thứ Tư","Thứ Năm","Thứ Sáu","Thứ Bảy"];
+  const MONTHS = ["01","02","03","04","05","06","07","08","09","10","11","12"];
+  const pad = n => String(n).padStart(2, "0");
+
+  function updateTime() {
+    const now = new Date();
+    const ms = now.getMilliseconds();
+    const s = now.getSeconds();
+    const m = now.getMinutes();
+    const h = now.getHours();
+
+    const secF = s + ms / 1000;
+    const minF = m + secF / 60;
+    const hourF = (h % 12) + minF / 60;
+
+    // hands rotate clockwise: negative around Z, 12 at top
+    secPivot.rotation.z = -secF * (Math.PI * 2 / 60);
+    minPivot.rotation.z = -minF * (Math.PI * 2 / 60);
+    hourPivot.rotation.z = -hourF * (Math.PI * 2 / 12);
+
+    digital.innerHTML = `${pad(h)}:${pad(m)}<span class="sec">:${pad(s)}</span>`;
+    dateEl.textContent = `${DAYS[now.getDay()]} · ${pad(now.getDate())}.${MONTHS[now.getMonth()]}.${now.getFullYear()}`;
+  }
+
+  // ---------- Loop ----------
+  let t = 0;
+  function frame() {
+    requestAnimationFrame(frame);
+    t += 0.005;
+    updateTime();
+
+    // ease rotation; gentle idle sway when not dragging
+    if (!dragging) targetY += 0.0009;
+    rotY += (targetY - rotY) * 0.08;
+    rotX += (targetX - rotX) * 0.08;
+    clock.rotation.y = rotY;
+    clock.rotation.x = -0.12 + rotX;
+
+    dust.rotation.y = t * 0.05;
+    dust.rotation.z = t * 0.02;
+    capJewel.material.color.setHSL(0.12, 0.6, 0.65 + Math.sin(t * 4) * 0.1);
+
+    renderer.render(scene, camera);
+  }
+  frame();
+
+  // ---------- Resize ----------
+  addEventListener("resize", () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+})();
+</script>
